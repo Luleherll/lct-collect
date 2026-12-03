@@ -540,7 +540,7 @@ test('automatic record cache survives reload while the database is unavailable',
   await expect(page.locator('#main-content')).not.toHaveAttribute('inert', '');
 });
 
-test('multi-account members select in one tap and save mixed account types with a note', async ({
+test('multi-account members select in one tap and save mixed account types without an entry-note field', async ({
   page,
   browser,
 }) => {
@@ -561,9 +561,7 @@ test('multi-account members select in one tap and save mixed account types with 
   await page.locator('#deposit').fill('33008');
   await expect(page.getByLabel('Loan instalment account type')).toHaveCount(0);
   await page.locator('#loanInstalment').fill('1000');
-  await page
-    .getByLabel('Notes Optional', { exact: true })
-    .fill('Bring the passbook next visit');
+  await expect(page.locator('#entry-note')).toHaveCount(0);
   await page.getByLabel('Deposit account type').selectOption('');
   await expect(page.locator('#deposit')).toBeDisabled();
   await expect(page.locator('#deposit')).toHaveValue('');
@@ -589,9 +587,7 @@ test('multi-account members select in one tap and save mixed account types with 
   await page.getByRole('button', { name: 'Review entry', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Deposit · Saving');
   await expect(page.getByRole('dialog')).toContainText('Loan instalment');
-  await expect(page.getByRole('dialog')).toContainText(
-    'Bring the passbook next visit',
-  );
+  await expect(page.getByRole('dialog')).not.toContainText('Note');
   await page.getByRole('button', { name: 'Confirm & save' }).click();
   await expect(
     page.getByRole('status', { name: 'Saved entry receipt' }),
@@ -604,21 +600,19 @@ test('multi-account members select in one tap and save mixed account types with 
   await expect(saved).toContainText('Saving');
   await expect(saved).not.toContainText('000401001008');
   await saved.locator('.entry-identity').click();
-  await expect(page.getByRole('dialog')).toContainText(
-    'Bring the passbook next visit',
-  );
+  await expect(page.getByRole('dialog')).not.toContainText('Note');
   await page.keyboard.press('Escape');
   const viewerContext = await browser.newContext();
   const viewer = await viewerContext.newPage();
   await login(viewer, 'viewer');
-  await viewer.getByLabel('Search this page', { exact: true }).fill('LCT006');
+  await viewer.getByLabel('Search workday', { exact: true }).fill('LCT006');
   const row = viewer
     .locator('.entry-row')
     .filter({ hasText: '33,008' })
     .first();
   await expect(row).toContainText('Saving');
   await row.locator('.entry-identity').click();
-  await expect(viewer.getByRole('dialog')).toContainText(
+  await expect(viewer.getByRole('dialog')).not.toContainText(
     'Bring the passbook next visit',
   );
   await viewerContext.close();
@@ -632,7 +626,7 @@ test('multi-account members select in one tap and save mixed account types with 
   });
 });
 
-test('viewer fetches cursor pages of 50 entries and keeps empty filtered pages navigable', async ({
+test('viewer paginates fifty lines after workday-wide filtering and resets empty searches', async ({
   page,
 }) => {
   // Admin SDK is deliberately restricted to local synthetic emulator fixtures.
@@ -694,21 +688,28 @@ test('viewer fetches cursor pages of 50 entries and keeps empty filtered pages n
       page.getByRole('button', { name: 'Next', exact: true }),
     ).toBeDisabled();
     await page
-      .getByLabel('Search this page', { exact: true })
+      .getByLabel('Search workday', { exact: true })
       .fill('no such fixture');
     await expect(
       page.getByText('No matching entries', { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole('button', { name: 'Previous', exact: true }),
-    ).toBeEnabled();
-    await page.getByLabel('Clear search this page').click();
-    await page.getByRole('button', { name: 'Previous', exact: true }).click();
+    ).toBeDisabled();
+    await expect(
+      page.getByRole('button', { name: 'Page 1', exact: true }),
+    ).toHaveAttribute('aria-current', 'page');
+    await page.getByLabel('Clear search workday').click();
     await expect(page.locator('.register .entry-row')).toHaveCount(50);
-    await page.getByRole('button', { name: 'Previous', exact: true }).click();
-    await expect(page.locator('.register .entry-row')).toHaveCount(50);
-    await page.getByRole('button', { name: 'Previous', exact: true }).click();
     await expect(page.locator('.register')).toContainText('Page fixture 54');
+    await page
+      .getByLabel('Search workday', { exact: true })
+      .fill('Page fixture 0');
+    await expect(page.locator('.register .entry-row')).toHaveCount(3);
+    await expect(
+      page.getByRole('button', { name: 'Next', exact: true }),
+    ).toBeDisabled();
+    await page.getByLabel('Clear search workday').click();
     await page.setViewportSize({ width: 320, height: 760 });
     await expect(
       page
@@ -1342,15 +1343,15 @@ test('equal-width search rows, stable account controls and accessible header men
   await page.screenshot({ path: join(evidence, 'compact-header-menu.png') });
   await page.getByRole('heading', { name: 'New entry', exact: true }).click();
   await expect(page.getByRole('menu')).toHaveCount(0);
-  await page.locator('#entry-note').fill('Unsaved collection note');
+  await page.getByLabel('Search members', { exact: true }).fill('LCT003');
+  await page.locator('.single-account').first().click();
+  await page.locator('#deposit').fill('75');
   await menu(page, 'Sign out');
   await expect(page.getByRole('dialog')).toContainText('not been saved');
   await page.getByRole('button', { name: 'Keep entry', exact: true }).click();
   await expect(more).toBeFocused();
-  await expect(page.locator('#entry-note')).toHaveValue(
-    'Unsaved collection note',
-  );
-  await page.locator('#entry-note').fill('');
+  await expect(page.locator('#deposit')).toHaveValue('75');
+  await page.locator('#deposit').fill('');
   await menu(page, 'Sign out');
   await page.waitForURL('**/login/');
 });
