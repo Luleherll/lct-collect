@@ -72,6 +72,10 @@ import { useRecords } from '../hooks/useRecords';
 import { storage } from '../lib/storage';
 import { message } from '../lib/errors';
 import SearchField from './SearchField';
+import {
+  emptyAccountFields,
+  restoreAccountFields,
+} from '../lib/collection-draft';
 
 const MemberAdmin = lazy(() => import('./MemberAdmin'));
 
@@ -93,10 +97,6 @@ type Receipt = Pick<
     Record<LineType, { amount: number; accountType?: AccountType }>
   >;
 };
-const emptySplits = () => ({
-  deposit: { saving: '', fixed: '' },
-  withdrawal: { saving: '', fixed: '' },
-});
 const EMPTY_AMOUNTS = { deposit: '', withdrawal: '', loanInstalment: '' };
 export default function App({ route: initialRoute }: { route: string }) {
   useLocalVersion();
@@ -128,10 +128,10 @@ export default function App({ route: initialRoute }: { route: string }) {
   });
   const [reviewSessionId, setReviewSessionId] = useState('');
   const [otherAccountId, setOtherAccountId] = useState('');
-  const [accountTypes, setAccountTypes] = useState<
-    Partial<Record<LineType, AccountType | 'both'>>
+  const [reviewAccountTypes, setReviewAccountTypes] = useState<
+    Partial<Record<LineType, AccountType>>
   >({});
-  const [splitValues, setSplitValues] = useState(emptySplits);
+  const [splitValues, setSplitValues] = useState(emptyAccountFields);
   const [reviewSplit, setReviewSplit] = useState<SplitAmounts | undefined>();
   const [reviewParts, setReviewParts] = useState<ReturnType<typeof entryParts>>(
     [],
@@ -160,10 +160,13 @@ export default function App({ route: initialRoute }: { route: string }) {
   const [undoRow, setUndoRow] = useState<Row | null>(null);
 
   const dirty =
-    TYPES.some((t) => values[t].trim() !== '') ||
+    TYPES.some(
+      (t) =>
+        (!otherAccountId || t === 'loanInstalment') && values[t].trim() !== '',
+    ) ||
     (['deposit', 'withdrawal'] as const).some(
       (t) =>
-        accountTypes[t] === 'both' &&
+        !!otherAccountId &&
         (splitValues[t].saving.trim() || splitValues[t].fixed.trim()),
     ) ||
     (route === 'notes' && (!!noteDraft.trim() || noteExtraDirty));
@@ -177,8 +180,7 @@ export default function App({ route: initialRoute }: { route: string }) {
         d.submissionId ?? (d.member ? crypto.randomUUID() : '');
       setMember(d.member ?? null);
       setValues(d.values ?? { ...EMPTY_AMOUNTS });
-      setAccountTypes(d.accountTypes ?? {});
-      setSplitValues(d.splitValues ?? emptySplits());
+      setSplitValues(restoreAccountFields(d));
       setOtherAccountId(d.otherAccountId ?? '');
       setNoteDraft(d.noteDraft ?? '');
     }
@@ -200,7 +202,7 @@ export default function App({ route: initialRoute }: { route: string }) {
             submissionId,
             member,
             values,
-            accountTypes,
+            accountFieldsVersion: 1,
             splitValues,
             otherAccountId,
             noteDraft,
@@ -214,7 +216,6 @@ export default function App({ route: initialRoute }: { route: string }) {
     user?.uid,
     member,
     values,
-    accountTypes,
     splitValues,
     otherAccountId,
     noteDraft,
@@ -224,8 +225,7 @@ export default function App({ route: initialRoute }: { route: string }) {
   const allowUnload = useRef(false);
   useEffect(() => {
     if (member && !uncertain) {
-      if (otherAccountId)
-        document.getElementById('deposit-account-type')?.focus();
+      if (otherAccountId) document.getElementById('deposit-saving')?.focus();
       else depositRef.current?.focus();
     }
   }, [member?.memberId, otherAccountId]);
@@ -304,8 +304,8 @@ export default function App({ route: initialRoute }: { route: string }) {
       }
     }).catch(() => {});
     setNoteExtraDirty(false);
-    setAccountTypes({});
-    setSplitValues(emptySplits());
+
+    setSplitValues(emptyAccountFields());
     setOtherAccountId('');
     if (next !== 'agent') {
       setMember(null);
@@ -410,8 +410,8 @@ export default function App({ route: initialRoute }: { route: string }) {
         setValues({ ...EMPTY_AMOUNTS });
 
         setNoteDraft('');
-        setAccountTypes({});
-        setSplitValues(emptySplits());
+
+        setSplitValues(emptyAccountFields());
         setOtherAccountId('');
         setReceipt(null);
         setModal(null);
@@ -724,29 +724,21 @@ export default function App({ route: initialRoute }: { route: string }) {
       if (!session) throw new Error('Start a session first.');
       const parsed = { deposit: 0, withdrawal: 0, loanInstalment: 0 };
       const splits: SplitAmounts = {};
+      const inferredTypes: Partial<Record<LineType, AccountType>> = {};
       const errorTargets: Partial<Record<LineType, string>> = {};
       const errors: Partial<Record<LineType, string>> = {};
       for (const t of TYPES) {
         try {
-          if (
-            t !== 'loanInstalment' &&
-            otherAccountId &&
-            accountTypes[t] === 'both'
-          ) {
+          if (t !== 'loanInstalment' && otherAccountId) {
             errorTargets[t] = `${t}-saving`;
-            const saving = amount(splitValues[t].saving);
+            const saving = amount(splitValues[t].saving, true);
             errorTargets[t] = `${t}-fixed`;
-            const fixed = amount(splitValues[t].fixed);
-            parsed[t] = amount(String(saving + fixed));
-            splits[t] = { saving, fixed };
+            const fixed = amount(splitValues[t].fixed, true);
+            parsed[t] = amount(String(saving + fixed), true);
+            if (saving > 0 && fixed > 0) splits[t] = { saving, fixed };
+            else if (parsed[t] > 0)
+              inferredTypes[t] = saving > 0 ? 'saving' : 'fixed';
           } else parsed[t] = amount(values[t], true);
-          if (
-            otherAccountId &&
-            t !== 'loanInstalment' &&
-            parsed[t] > 0 &&
-            !accountTypes[t]
-          )
-            errors[t] = 'Choose Fixed or Saving.';
         } catch (e) {
           errors[t] = message(e);
         }
@@ -754,18 +746,7 @@ export default function App({ route: initialRoute }: { route: string }) {
       setFieldErrors(errors);
       const invalid = TYPES.find((t) => errors[t]);
       if (invalid) {
-        document
-          .getElementById(
-            otherAccountId &&
-              invalid !== 'loanInstalment' &&
-              parsed[invalid] > 0 &&
-              !accountTypes[invalid]
-              ? `${invalid}-account-type`
-              : accountTypes[invalid] === 'both'
-                ? (errorTargets[invalid] ?? `${invalid}-saving`)
-                : invalid,
-          )
-          ?.focus();
+        document.getElementById(errorTargets[invalid] ?? invalid)?.focus();
         return;
       }
       if (!TYPES.some((t) => parsed[t] > 0))
@@ -785,12 +766,13 @@ export default function App({ route: initialRoute }: { route: string }) {
           entryId: pendingId.current,
           fixedEntryId: pendingId.current + '_fixed',
           values: parsed,
-          accountTypes,
+          accountTypes: inferredTypes,
           otherAccountId,
           ...(split ? { splitAmounts: split } : {}),
         },
         !!split,
       );
+      setReviewAccountTypes(inferredTypes);
       setReviewParts(parts);
       setReviewSplit(split);
       setReviewValues(parsed);
@@ -805,8 +787,7 @@ export default function App({ route: initialRoute }: { route: string }) {
       setValues({ ...EMPTY_AMOUNTS });
       setFieldErrors({});
 
-      setAccountTypes({});
-      setSplitValues(emptySplits());
+      setSplitValues(emptyAccountFields());
       pendingId.current = crypto.randomUUID();
       setOtherAccountId(group.accounts[1]?.memberId ?? '');
       setMember(group.accounts[0]);
@@ -823,8 +804,8 @@ export default function App({ route: initialRoute }: { route: string }) {
     if (user) storage.remove('session', `lct-pending-${user.uid}`);
     setMember(null);
     setOtherAccountId('');
-    setAccountTypes({});
-    setSplitValues(emptySplits());
+
+    setSplitValues(emptyAccountFields());
 
     setMemberQuery('');
     setValues({ ...EMPTY_AMOUNTS });
@@ -856,9 +837,7 @@ export default function App({ route: initialRoute }: { route: string }) {
         profile,
         {
           otherAccountId: otherAccountId || undefined,
-          accountTypes: Object.fromEntries(
-            Object.entries(accountTypes).filter(([, v]) => v !== 'both'),
-          ) as Partial<Record<LineType, AccountType>>,
+          accountTypes: reviewAccountTypes,
           splitAmounts: reviewSplit,
           note: '',
         },
@@ -1465,8 +1444,8 @@ export default function App({ route: initialRoute }: { route: string }) {
                               otherAccountId
                             ) {
                               setOtherAccountId('');
-                              setAccountTypes({});
-                              setSplitValues(emptySplits());
+
+                              setSplitValues(emptyAccountFields());
 
                               setValues({ ...EMPTY_AMOUNTS });
                               setFieldErrors({});
@@ -1544,16 +1523,16 @@ export default function App({ route: initialRoute }: { route: string }) {
                   >
                     <p className="amount-currency muted">
                       Amounts in UGX
-                      {otherAccountId
-                        ? ' · choose an account type per amount'
-                        : ''}
+                      {otherAccountId ? ' · fill Saving, Fixed or both' : ''}
                     </p>
                     {TYPES.map((t) => (
                       <div className="amount-row" key={t}>
                         <div className="amount-heading">
                           <label
                             htmlFor={
-                              accountTypes[t] === 'both' ? `${t}-saving` : t
+                              otherAccountId && t !== 'loanInstalment'
+                                ? `${t}-saving`
+                                : t
                             }
                           >
                             <strong>{LABELS[t]}</strong>
@@ -1565,100 +1544,10 @@ export default function App({ route: initialRoute }: { route: string }) {
                                   : 'Amount received for loan repayment'}
                             </span>
                           </label>
-                          {accountTypes[t] === 'both' && (
-                            <button
-                              type="button"
-                              className="icon-button split-back"
-                              aria-label={`Reset ${LABELS[t].toLowerCase()} account selection`}
-                              title="Back to one amount"
-                              disabled={busy || uncertain}
-                              onClick={() => {
-                                setAccountTypes((v) => ({
-                                  ...v,
-                                  [t]: undefined,
-                                }));
-                                setValues((v) => ({ ...v, [t]: '' }));
-                                setFieldErrors((v) => ({
-                                  ...v,
-                                  [t]: undefined,
-                                }));
-                                requestAnimationFrame(() =>
-                                  document
-                                    .getElementById(`${t}-account-type`)
-                                    ?.focus(),
-                                );
-                              }}
-                            >
-                              <Icon name="arrow-left" />
-                            </button>
-                          )}
                         </div>
-                        {accountTypes[t] !== 'both' && (
+                        {(!otherAccountId || t === 'loanInstalment') && (
                           <div className="currency-input">
-                            {t === 'loanInstalment' ? (
-                              <span>UGX</span>
-                            ) : (
-                              <select
-                                id={`${t}-account-type`}
-                                aria-invalid={!!fieldErrors[t]}
-                                aria-describedby={
-                                  fieldErrors[t] ? `${t}-error` : undefined
-                                }
-                                aria-label={`${LABELS[t]} account type`}
-                                value={accountTypes[t] ?? ''}
-                                disabled={!otherAccountId || busy || uncertain}
-                                onChange={(e) => {
-                                  const mode = e.target.value as
-                                    AccountType | 'both';
-                                  const previous = accountTypes[t];
-                                  if (mode === 'both')
-                                    requestAnimationFrame(() =>
-                                      document
-                                        .getElementById(`${t}-saving`)
-                                        ?.focus(),
-                                    );
-                                  {
-                                    if (
-                                      mode === 'both' &&
-                                      (previous === 'saving' ||
-                                        previous === 'fixed')
-                                    )
-                                      setSplitValues((v) => ({
-                                        ...v,
-                                        [t]: { ...v[t], [previous]: values[t] },
-                                      }));
-                                    if (
-                                      previous === 'both' &&
-                                      (mode === 'saving' || mode === 'fixed')
-                                    )
-                                      setValues((v) => ({
-                                        ...v,
-                                        [t]: splitValues[t][mode],
-                                      }));
-                                    if (!mode) {
-                                      setValues((v) => ({ ...v, [t]: '' }));
-                                      setSplitValues((v) => ({
-                                        ...v,
-                                        [t]: { saving: '', fixed: '' },
-                                      }));
-                                    }
-                                  }
-                                  setAccountTypes((v) => ({
-                                    ...v,
-                                    [t]: mode,
-                                  }));
-                                  setFieldErrors((v) => ({
-                                    ...v,
-                                    [t]: undefined,
-                                  }));
-                                }}
-                              >
-                                <option value="">Account type</option>
-                                <option value="fixed">Fixed</option>
-                                <option value="saving">Saving</option>
-                                <option value="both">Both</option>
-                              </select>
-                            )}
+                            <span>UGX</span>
                             <input
                               id={t}
                               ref={t === 'deposit' ? depositRef : undefined}
@@ -1672,14 +1561,7 @@ export default function App({ route: initialRoute }: { route: string }) {
                               autoComplete="off"
                               aria-label={`${LABELS[t]} in UGX`}
                               placeholder="0"
-                              disabled={
-                                !member ||
-                                busy ||
-                                uncertain ||
-                                (!!otherAccountId &&
-                                  t !== 'loanInstalment' &&
-                                  !accountTypes[t])
-                              }
+                              disabled={!member || busy || uncertain}
                               value={values[t]}
                               onChange={(e) => {
                                 const text = e.currentTarget.value;
@@ -1714,72 +1596,66 @@ export default function App({ route: initialRoute }: { route: string }) {
                             />
                           </div>
                         )}
-                        {t !== 'loanInstalment' &&
-                          accountTypes[t] === 'both' && (
-                            <div className="split-amounts">
-                              {(['saving', 'fixed'] as const).map((account) => (
-                                <label
-                                  key={account}
-                                  htmlFor={`${t}-${account}`}
-                                >
-                                  <span className="sr-only">
-                                    {LABELS[t]} {ACCOUNT_TYPES[account]} in UGX
-                                  </span>
-                                  <div className="currency-input">
-                                    <span>{ACCOUNT_TYPES[account]}</span>
-                                    <input
-                                      id={`${t}-${account}`}
-                                      aria-label={`${LABELS[t]} ${ACCOUNT_TYPES[account]} in UGX`}
-                                      inputMode="numeric"
-                                      type="text"
-                                      placeholder="0"
-                                      autoComplete="off"
-                                      disabled={!member || busy || uncertain}
-                                      aria-invalid={!!fieldErrors[t]}
-                                      aria-describedby={
-                                        fieldErrors[t]
-                                          ? `${t}-error`
-                                          : undefined
-                                      }
-                                      value={splitValues[t][account]}
-                                      onChange={(e) => {
+                        {t !== 'loanInstalment' && !!otherAccountId && (
+                          <div className="split-amounts">
+                            {(['saving', 'fixed'] as const).map((account) => (
+                              <label key={account} htmlFor={`${t}-${account}`}>
+                                <span className="sr-only">
+                                  {LABELS[t]} {ACCOUNT_TYPES[account]} in UGX
+                                </span>
+                                <div className="currency-input">
+                                  <span>{ACCOUNT_TYPES[account]}</span>
+                                  <input
+                                    id={`${t}-${account}`}
+                                    aria-label={`${LABELS[t]} ${ACCOUNT_TYPES[account]} in UGX`}
+                                    inputMode="numeric"
+                                    type="text"
+                                    placeholder="0"
+                                    autoComplete="off"
+                                    disabled={!member || busy || uncertain}
+                                    aria-invalid={!!fieldErrors[t]}
+                                    aria-describedby={
+                                      fieldErrors[t] ? `${t}-error` : undefined
+                                    }
+                                    value={splitValues[t][account]}
+                                    onChange={(e) => {
+                                      const text = e.currentTarget.value;
+                                      if (!/^[0-9,]*$/.test(text)) return;
+                                      setSplitValues((v) => ({
+                                        ...v,
+                                        [t]: { ...v[t], [account]: text },
+                                      }));
+                                      setFieldErrors((v) => ({
+                                        ...v,
+                                        [t]: undefined,
+                                      }));
+                                    }}
+                                    onBlur={(e) => {
+                                      try {
                                         const text = e.currentTarget.value;
-                                        if (!/^[0-9,]*$/.test(text)) return;
+                                        const formatted = text
+                                          ? money(amount(text, true))
+                                          : '';
                                         setSplitValues((v) => ({
                                           ...v,
-                                          [t]: { ...v[t], [account]: text },
+                                          [t]: {
+                                            ...v[t],
+                                            [account]: formatted,
+                                          },
                                         }));
+                                      } catch (error) {
                                         setFieldErrors((v) => ({
                                           ...v,
-                                          [t]: undefined,
+                                          [t]: message(error),
                                         }));
-                                      }}
-                                      onBlur={(e) => {
-                                        try {
-                                          const text = e.currentTarget.value;
-                                          const formatted = text
-                                            ? money(amount(text, true))
-                                            : '';
-                                          setSplitValues((v) => ({
-                                            ...v,
-                                            [t]: {
-                                              ...v[t],
-                                              [account]: formatted,
-                                            },
-                                          }));
-                                        } catch (error) {
-                                          setFieldErrors((v) => ({
-                                            ...v,
-                                            [t]: message(error),
-                                          }));
-                                        }
-                                      }}
-                                    />
-                                  </div>
-                                </label>
-                              ))}
-                            </div>
-                          )}
+                                      }
+                                    }}
+                                  />
+                                </div>
+                              </label>
+                            ))}
+                          </div>
+                        )}
                         {fieldErrors[t] && (
                           <p className="field-error" id={`${t}-error`}>
                             {fieldErrors[t]}
