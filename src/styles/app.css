@@ -3505,10 +3505,3 @@ dialog.bottom-sheet {
 .amount-heading > label {
   margin: 0;
 }
-.split-back {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  padding: 6px;
-  flex: none;
-}

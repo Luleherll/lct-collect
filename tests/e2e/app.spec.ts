@@ -552,21 +552,16 @@ test('multi-account members select in one tap and save mixed account types witho
   await expect(page.locator('.entry-card .account')).toContainText(
     '2 accounts',
   );
-  await expect(page.getByLabel('Deposit account type')).toBeFocused();
-  await expect(page.locator('#deposit')).toBeDisabled();
+  await expect(page.locator('#deposit-saving')).toBeFocused();
+  await expect(page.locator('.split-amounts input')).toHaveCount(4);
   await expect(page.locator('#loanInstalment')).toBeEnabled();
-  await page.getByLabel('Deposit account type').selectOption('saving');
-  await expect(page.locator('#deposit')).toBeEnabled();
+  await expect(page.locator('#deposit-saving')).toBeEnabled();
   await expect(page.locator('#loanInstalment')).toBeEnabled();
-  await page.locator('#deposit').fill('33008');
+  await page.locator('#deposit-saving').fill('33008');
   await expect(page.getByLabel('Loan instalment account type')).toHaveCount(0);
   await page.locator('#loanInstalment').fill('1000');
   await expect(page.locator('#entry-note')).toHaveCount(0);
-  await page.getByLabel('Deposit account type').selectOption('');
-  await expect(page.locator('#deposit')).toBeDisabled();
-  await expect(page.locator('#deposit')).toHaveValue('');
-  await page.getByLabel('Deposit account type').selectOption('saving');
-  await page.locator('#deposit').fill('33008');
+  await expect(page.getByLabel('Deposit account type')).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 740 });
   await noOverflow(page);
   const brandRight = await page
@@ -1312,8 +1307,8 @@ test('equal-width search rows, stable account controls and accessible header men
     await noOverflow(page);
   }
   await page.locator('.find-card .single-account').first().click();
-  await expect(page.getByLabel('Deposit account type')).toBeDisabled();
-  await expect(page.getByLabel('Withdrawal account type')).toBeDisabled();
+  await expect(page.getByLabel('Deposit account type')).toHaveCount(0);
+  await expect(page.getByLabel('Withdrawal account type')).toHaveCount(0);
   await expect(page.getByLabel('Loan instalment account type')).toHaveCount(0);
   await expect(page.locator('#deposit')).toBeEnabled();
   await expect(page.locator('footer')).toHaveCount(0);
@@ -1364,7 +1359,8 @@ test('loan-only collection needs no account-type selection for a multi-account m
   await page.locator('.find-card .multi-account').click();
   await expect(page.getByLabel('Loan instalment account type')).toHaveCount(0);
   await expect(page.locator('#loanInstalment')).toBeEnabled();
-  await expect(page.locator('#deposit')).toBeDisabled();
+  await expect(page.locator('#deposit-saving')).toBeEnabled();
+  await expect(page.locator('#deposit-fixed')).toBeEnabled();
   await page.locator('#loanInstalment').fill('987');
   await page.getByRole('button', { name: 'Review entry', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Loan instalment');

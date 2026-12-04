@@ -145,3 +145,15 @@ and are excluded from review, saves and dirty-navigation guards until Both is
 chosen again. New collection entries have no note field or review note; stale
 legacy draft notes are ignored and new submissions send an empty note. Existing
 saved/queued entry notes and the separate private Notes feature remain supported.
+
+Automatic account fields (4 December 2026): selecting a multi-account member
+immediately shows Saving and Fixed fields for both Deposit and Withdrawal,
+without account selectors or reset arrows. Focus goes to Deposit Saving.
+Either, both or neither account amount can be entered; blank/zero amounts are
+ignored. Review infers single-account intent from positive fields and uses the
+existing atomic paired command only when a transaction funds both accounts.
+Combined per-transaction limits and available-cash checks remain enforced.
+Loans retain one field. Single-account members retain one field per transaction.
+Durable drafts restore all active account fields, including legacy selector
+amounts; inactive legacy split values never become new financial amounts.
+This supersedes the selector and reset-arrow behavior described above.
