@@ -43,14 +43,13 @@ test('Both deposits and withdrawals survive offline reload and save one atomic s
     await login(page);
     await page.getByLabel('Search members', { exact: true }).fill('LCT88221');
     await page.locator('.multi-account').click();
-    await page.getByLabel('Deposit account type').selectOption('both');
     await expect(page.locator('#deposit-saving')).toBeFocused();
-    await page.getByLabel('Withdrawal account type').selectOption('both');
-    await expect(page.locator('#withdrawal-saving')).toBeFocused();
     await page
       .getByRole('button', { name: 'Review entry', exact: true })
       .click();
-    await expect(page.locator('#deposit-error')).toBeVisible();
+    await expect(
+      page.getByText('Enter at least one amount.', { exact: true }),
+    ).toBeVisible();
     for (const [label, value] of [
       ['Deposit Saving', '100'],
       ['Deposit Fixed', '200'],
@@ -106,27 +105,8 @@ test('Both deposits and withdrawals survive offline reload and save one atomic s
     await expect(
       page.getByLabel('Withdrawal Fixed in UGX', { exact: true }),
     ).toHaveValue(/40/);
-    await page
-      .getByRole('button', { name: 'Reset deposit account selection' })
-      .click();
-    await expect(page.getByLabel('Deposit account type')).toBeFocused();
-    await expect(page.getByLabel('Deposit account type')).toHaveValue('');
-    await expect(page.locator('#deposit')).toBeDisabled();
-    await page.getByLabel('Deposit account type').selectOption('saving');
-    await page.locator('#deposit').fill('100');
-    await expect(
-      page.getByLabel('Deposit in UGX', { exact: true }),
-    ).toHaveValue(/100/);
-    await page.getByLabel('Deposit account type').selectOption('both');
-    await expect(
-      page.getByLabel('Deposit Fixed in UGX', { exact: true }),
-    ).toHaveValue(/200/);
-    await page
-      .getByRole('button', { name: 'Reset withdrawal account selection' })
-      .click();
-    await expect(page.getByLabel('Withdrawal account type')).toHaveValue('');
-    await page.getByLabel('Withdrawal account type').selectOption('both');
     await expect(page.locator('#withdrawal-saving')).toHaveValue(/30/);
+    await expect(page.getByLabel('Withdrawal account type')).toHaveCount(0);
     await page
       .getByRole('button', { name: 'Review entry', exact: true })
       .click();
@@ -170,6 +150,102 @@ test('Both deposits and withdrawals survive offline reload and save one atomic s
     await deleteApp(app);
   }
 });
+test('automatic account fields save single-sided and mixed paired amounts without empty entries', async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const { app, db } = fixture('automatic-fields-browser');
+  const refs = ['automatic-member-a', 'automatic-member-b'].map((id) =>
+    db.doc('members/' + id),
+  );
+  const cases = [
+    { deposit: { fixed: 1000 }, withdrawal: { saving: 25 } },
+    { deposit: { saving: 1000 }, withdrawal: { fixed: 25 } },
+    { withdrawal: { saving: 25 } },
+    { withdrawal: { fixed: 25 } },
+    { deposit: { saving: 100, fixed: 200 }, withdrawal: { fixed: 30 } },
+    { deposit: { saving: 100 }, withdrawal: { saving: 30, fixed: 40 } },
+  ] as const;
+  try {
+    for (const [i, ref] of refs.entries())
+      await ref.set({
+        memberId: ref.id,
+        fullName: 'Automatic Fields Example',
+        uniqueNumber: 'AUTO88222',
+        accountNumber: 'AUTO' + i,
+        active: true,
+        searchName: 'automatic fields example',
+        updatedAt: Timestamp.now(),
+      });
+    await login(page);
+    const expected: { type: string; account: string; amount: number }[] = [];
+    let entryCount = 0;
+    for (const values of cases) {
+      await page
+        .getByLabel('Search members', { exact: true })
+        .fill('AUTO88222');
+      await page.locator('.find-card .multi-account').click();
+      await expect(page.locator('#deposit-saving')).toBeFocused();
+      await expect(page.locator('.entry-card select')).toHaveCount(0);
+      await expect(page.locator('.split-amounts input')).toHaveCount(4);
+      // Blank and explicit zero fields must never force a second account entry.
+      for (const type of ['deposit', 'withdrawal'] as const) {
+        for (const account of ['saving', 'fixed'] as const) {
+          const value =
+            (
+              values[type as keyof typeof values] as
+                Partial<Record<'saving' | 'fixed', number>> | undefined
+            )?.[account] ?? 0;
+          await page
+            .locator(`#${type}-${account}`)
+            .fill(value ? String(value) : account === 'saving' ? '0' : '');
+          if (value) expected.push({ type, account, amount: value });
+        }
+      }
+      await page
+        .getByRole('button', { name: 'Review entry', exact: true })
+        .click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await page
+        .getByRole('button', { name: 'Confirm & save', exact: true })
+        .click();
+      await expect(
+        page.getByRole('status', { name: 'Saved entry receipt' }),
+      ).toBeVisible();
+      const paired = Object.values(values).some(
+        (v) => 'saving' in v && 'fixed' in v,
+      );
+      entryCount += paired ? 2 : 1;
+      await expect
+        .poll(
+          async () =>
+            (
+              await db
+                .collection('entries')
+                .where('memberId', '==', refs[0].id)
+                .get()
+            ).size,
+        )
+        .toBe(entryCount);
+    }
+    const entries = (
+      await db.collection('entries').where('memberId', '==', refs[0].id).get()
+    ).docs.map((d) => d.data());
+    const actual = entries.flatMap((e) =>
+      Object.entries(e.lines).map(([type, line]: [string, any]) => ({
+        type,
+        account: line.accountType,
+        amount: line.amount,
+      })),
+    );
+    expect(actual).toEqual(expect.arrayContaining(expected));
+    expect(actual).toHaveLength(expected.length);
+    expect(entries.every((e) => Object.keys(e.lines).length > 0)).toBe(true);
+  } finally {
+    await deleteApp(app);
+  }
+});
+
 test('viewer refills filtered pages, clamps the last page and navigates numbered pages', async ({
   page,
 }) => {
